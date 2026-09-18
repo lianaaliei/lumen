@@ -85,3 +85,54 @@ def sky(d):
     a = np.array([1.0, 0.95, 0.9], np.float32)
     b = np.array([0.3, 0.5, 0.9], np.float32)
     return ((1 - t) * a + t * b) * 0.45
+
+
+# --------------------------------------------------------------------------
+# Integrator: every ray in the image advances one bounce per loop iteration
+# --------------------------------------------------------------------------
+def trace(o, d, sc, rng):
+    C, R, MAT, ALB, PAR, EM = (sc[k] for k in ("C", "R", "MAT", "ALB", "PAR", "EM"))
+    S = len(R)
+    n = len(o)
+    L = np.zeros((n, 3), np.float32)
+    idx = np.arange(n)
+    thr = np.ones((n, 3), np.float32)
+    up_y = np.array([0, 1, 0], np.float32)
+    lights = np.nonzero(MAT == EMIT)[0]
+    blockers = np.nonzero(MAT != EMIT)[0]
+    spec = np.ones(n, bool)   # True -> emission seen by BSDF sampling counts
+
+    for bounce in range(MAX_BOUNCES):
+        m = len(idx)
+        if m == 0:
+            break
+
+        # ---- nearest intersection --------------------------------------
+        tb = np.full(m, np.inf, np.float32)
+        obj = np.full(m, -1, np.int32)
+        for i in range(S):
+            oc = o - C[i]
+            b = dot(oc, d)
+            c = dot(oc, oc) - R[i] * R[i]
+            disc = b * b - c
+            sq = np.sqrt(np.maximum(disc, 0))
+            t1 = -b - sq
+            t = np.where(t1 > EPS, t1, -b + sq)
+            hit = (disc > 0) & (t > EPS) & (t < tb)
+            tb = np.where(hit, t, tb)
+            obj = np.where(hit, i, obj)
+        dy = d[:, 1]
+        tp = -o[:, 1] / np.where(np.abs(dy) > 1e-8, dy, -1e-8)
+        hp = (dy < 0) & (tp > EPS) & (tp < tb)
+        tb = np.where(hp, tp, tb)
+        obj = np.where(hp, S, obj)
+
+        # ---- escaped rays pick up the sky ------------------------------
+        miss = obj < 0
+        if miss.any():
+            L[idx[miss]] += thr[miss] * sky(d[miss])
+        k = ~miss
+        idx, o, d, thr, tb, obj, spec = idx[k], o[k], d[k], thr[k], tb[k], obj[k], spec[k]
+        m = len(idx)
+        if m == 0:
+            break
