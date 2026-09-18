@@ -220,3 +220,51 @@ def trace(o, d, sc, rng):
         tm = np.where(is_g[:, None], np.exp(-alb * (tb * ~front)[:, None]), alb)
         thr = thr * tm
         term = is_m & met_bad
+
+        # ---- Russian roulette ------------------------------------------
+        if bounce >= 3:
+            p = np.clip(thr.max(axis=1), 0.05, 1.0)
+            term |= rng.random(m) >= p
+            thr = thr / p[:, None]
+
+        k = ~term
+        spec = (mat != DIFFUSE)[k]
+        idx = idx[k]
+        o = no[k].astype(np.float32)
+        d = nd[k].astype(np.float32)
+        thr = thr[k].astype(np.float32)
+
+    return L
+
+
+# --------------------------------------------------------------------------
+# Camera + progressive rendering
+# --------------------------------------------------------------------------
+def develop(acc, n, W, H, path):
+    x = (acc / n).reshape(H, W, 3)
+    a, b, c, d, e = 2.51, 0.03, 2.43, 0.59, 0.14              # ACES (Narkowicz)
+    ldr = np.clip((x * (a * x + b)) / (x * (c * x + d) + e), 0, 1) ** (1 / 2.2)
+
+    bright = Image.fromarray((np.clip((ldr - 0.75) * 4, 0, 1) * 255).astype(np.uint8))
+    bloom = np.asarray(bright.filter(ImageFilter.GaussianBlur(W / 70)), np.float32) / 255
+    ldr = ldr + 0.6 * bloom
+
+    yy, xx = np.mgrid[0:H, 0:W]
+    r2 = ((xx / W - 0.5) ** 2 + (yy / H - 0.5) ** 2) * 2
+    ldr = ldr * (1 - 0.45 * r2)[..., None]
+
+    Image.fromarray((np.clip(ldr, 0, 1) * 255 + 0.5).astype(np.uint8)).save(path)
+
+
+def render(W, H, spp, seed, out):
+    rng = np.random.default_rng(seed)
+    sc = build_scene(3)
+
+    cam = np.array([0.6, 1.6, 6.4], np.float32)
+    target = np.array([0, 0.85, 0], np.float32)
+    fwd = norm(target - cam)
+    right = norm(np.cross(fwd, [0, 1, 0]))
+    up = np.cross(right, fwd)
+    th = np.tan(np.radians(34) / 2)
+    focus = np.linalg.norm(np.array([0, 1, 0]) - cam)
+    aperture = 0.09
