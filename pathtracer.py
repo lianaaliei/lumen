@@ -136,3 +136,44 @@ def trace(o, d, sc, rng):
         m = len(idx)
         if m == 0:
             break
+
+        # ---- surface info ----------------------------------------------
+        P = o + d * tb[:, None]
+        isS = obj < S
+        oi = np.minimum(obj, S - 1)
+        N = np.where(isS[:, None], (P - C[oi]) / R[oi][:, None], up_y)
+        front = dot(d, N) < 0
+        N = np.where(front[:, None], N, -N)
+        mat = np.where(isS, MAT[oi], DIFFUSE)
+        chk = ((np.floor(P[:, 0]) + np.floor(P[:, 2])) % 2)[:, None]
+        floor_alb = chk * np.array([.72, .72, .70], np.float32) + \
+            (1 - chk) * np.array([.12, .12, .14], np.float32)
+        alb = np.where(isS[:, None], ALB[oi], floor_alb)
+
+        # ---- emitters end the path -------------------------------------
+        em = mat == EMIT
+        ea = em & spec
+        if ea.any():
+            L[idx[ea]] += thr[ea] * EM[oi[ea]]
+        k = ~em
+        idx, o, d, thr, tb, spec = idx[k], o[k], d[k], thr[k], tb[k], spec[k]
+        P, N, front, mat, alb, oi = P[k], N[k], front[k], mat[k], alb[k], oi[k]
+        m = len(idx)
+        if m == 0:
+            break
+
+        # ---- scatter ---------------------------------------------------
+        ru = norm(rng.standard_normal((m, 3)).astype(np.float32))
+        d_dif = norm(N + ru)                                   # Lambertian
+
+        refl = d - 2 * dot(d, N)[:, None] * N
+        d_met = norm(refl + PAR[oi][:, None] * ru)             # fuzzy metal
+        met_bad = dot(d_met, N) <= 0
+
+        cosi = np.clip(-dot(d, N), 0, 1)                       # glass
+        eta = np.where(front, 1 / 1.5, 1.5).astype(np.float32)
+        sin2t = eta * eta * (1 - cosi * cosi)
+        schlick = 0.04 + 0.96 * (1 - cosi) ** 5
+        do_refl = (sin2t > 1) | (rng.random(m) < schlick)
+        refr = eta[:, None] * d + (eta * cosi - np.sqrt(np.maximum(1 - sin2t, 0)))[:, None] * N
+        d_gl = np.where(do_refl[:, None], refl, norm(refr))
