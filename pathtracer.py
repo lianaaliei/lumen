@@ -49,3 +49,39 @@ def build_scene(seed):
     # lights (big = soft shadows)
     add((-5, 6, 4), 2.0, EMIT, em=(13, 11, 8.5))                 # warm key
     add((6, 4, -2), 1.2, EMIT, em=(2.5, 5, 10))                  # cool rim
+
+    # scatter small spheres in the background
+    placed = [(c[0], c[2], r) for c, r, *_ in items if c[1] < 3]
+    tries = 0
+    while len(placed) < 6 + 16 and tries < 2000:
+        tries += 1
+        x, z = rng.uniform(-8, 8), rng.uniform(-10, 1.0)
+        r = rng.uniform(0.18, 0.5)
+        if any(np.hypot(x - px, z - pz) < r + pr + 0.15 for px, pz, pr in placed):
+            continue
+        placed.append((x, z, r))
+        u = rng.random()
+        col = tuple(rng.uniform(0.15, 0.95, 3))
+        if u < 0.5:
+            add((x, r, z), r, DIFFUSE, alb=col)
+        elif u < 0.8:
+            add((x, r, z), r, METAL, alb=col, par=rng.uniform(0, 0.25))
+        else:
+            add((x, r, z), r, GLASS, alb=(0.02, 0.06, 0.08))
+
+    f32 = np.float32
+    return dict(
+        C=np.array([i[0] for i in items], f32),
+        R=np.array([i[1] for i in items], f32),
+        MAT=np.array([i[2] for i in items], np.int32),
+        ALB=np.array([i[3] for i in items], f32),
+        PAR=np.array([i[4] for i in items], f32),
+        EM=np.array([i[5] for i in items], f32),
+    )
+
+
+def sky(d):
+    t = np.clip(0.5 * (d[:, 1] + 1), 0, 1)[:, None]
+    a = np.array([1.0, 0.95, 0.9], np.float32)
+    b = np.array([0.3, 0.5, 0.9], np.float32)
+    return ((1 - t) * a + t * b) * 0.45
