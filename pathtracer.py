@@ -177,3 +177,46 @@ def trace(o, d, sc, rng):
         do_refl = (sin2t > 1) | (rng.random(m) < schlick)
         refr = eta[:, None] * d + (eta * cosi - np.sqrt(np.maximum(1 - sin2t, 0)))[:, None] * N
         d_gl = np.where(do_refl[:, None], refl, norm(refr))
+
+        is_m, is_g = mat == METAL, mat == GLASS
+        nd = np.where(is_m[:, None], d_met, np.where(is_g[:, None], d_gl, d_dif))
+        side = np.where(is_g & ~do_refl, -1.0, 1.0).astype(np.float32)
+        no = P + N * (EPS * side)[:, None]
+
+        # ---- next-event estimation: sample the sphere lights directly ---
+        dm = np.nonzero(mat == DIFFUSE)[0]
+        if len(dm) and len(lights):
+            nd_ = len(dm)
+            po = P[dm] + N[dm] * EPS
+            base = thr[dm] * alb[dm]
+            for j in lights:
+                to = C[j] - po
+                dist = np.linalg.norm(to, axis=1)
+                w = to / dist[:, None]
+                cosmax = np.sqrt(1 - np.minimum((R[j] / dist) ** 2, 0.999))
+                cost = 1 - rng.random(nd_).astype(np.float32) * (1 - cosmax)
+                sint = np.sqrt(np.maximum(1 - cost * cost, 0))
+                phi = 2 * np.pi * rng.random(nd_)
+                ax = np.where(np.abs(w[:, :1]) > 0.9, np.array([0, 1, 0], np.float32),
+                              np.array([1, 0, 0], np.float32))
+                uu = norm(np.cross(ax, w))
+                vv = np.cross(w, uu)
+                ld = (uu * (sint * np.cos(phi))[:, None] + vv * (sint * np.sin(phi))[:, None]
+                      + w * cost[:, None])
+                cosn = dot(N[dm], ld)
+                ok = (cosn > 0) & (dist > R[j] * 1.001)
+                tmax = dist - R[j]
+                for i in blockers:                      # shadow ray
+                    oc = po - C[i]
+                    b = dot(oc, ld)
+                    disc = b * b - (dot(oc, oc) - R[i] * R[i])
+                    t = -b - np.sqrt(np.maximum(disc, 0))
+                    ok &= ~((disc > 0) & (t > EPS) & (t < tmax))
+                omega = 2 * np.pi * (1 - cosmax)
+                contrib = base * EM[j] * (cosn * omega / np.pi)[:, None]
+                L[idx[dm[ok]]] += contrib[ok]
+
+        # Beer-Lambert absorption while travelling inside glass
+        tm = np.where(is_g[:, None], np.exp(-alb * (tb * ~front)[:, None]), alb)
+        thr = thr * tm
+        term = is_m & met_bad
