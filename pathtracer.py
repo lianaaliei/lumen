@@ -268,3 +268,38 @@ def render(W, H, spp, seed, out):
     th = np.tan(np.radians(34) / 2)
     focus = np.linalg.norm(np.array([0, 1, 0]) - cam)
     aperture = 0.09
+
+    acc = np.zeros((H * W, 3), np.float64)
+    t0 = time.time()
+    for s in range(spp):
+        px = (np.arange(W)[None, :] + rng.random((H, W))) / W
+        py = (np.arange(H)[:, None] + rng.random((H, W))) / H
+        u = (2 * px - 1) * (W / H) * th
+        v = (1 - 2 * py) * th
+        dirs = norm((u[..., None] * right + v[..., None] * up + fwd).reshape(-1, 3))
+
+        fp = cam + dirs * (focus / (dirs @ fwd))[:, None]      # depth of field
+        rr = aperture * np.sqrt(rng.random(H * W))
+        ang = 2 * np.pi * rng.random(H * W)
+        org = cam + right * (rr * np.cos(ang))[:, None] + up * (rr * np.sin(ang))[:, None]
+        dr = norm(fp - org)
+
+        L = trace(org.astype(np.float32), dr.astype(np.float32), sc, rng)
+        acc += np.nan_to_num(np.minimum(L, CLAMP))
+
+        done = s + 1
+        el = time.time() - t0
+        print(f"pass {done}/{spp}  {el:5.0f}s  eta {el / done * (spp - done):5.0f}s", flush=True)
+        if done % 8 == 0 or done == spp:
+            develop(acc, done, W, H, out)
+    print("saved", out)
+
+
+if __name__ == "__main__":
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--width", type=int, default=960)
+    ap.add_argument("--spp", type=int, default=128)
+    ap.add_argument("--seed", type=int, default=1)
+    ap.add_argument("--out", default="render.png")
+    a = ap.parse_args()
+    render(a.width, a.width * 9 // 16, a.spp, a.seed, a.out)
